@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>메모장 감성 방명록</title>
+<style>
+  :root{
+    --bg:#f7f3e9;
+    --ink:#5c4a32;
+    --panel:#fffdfa;
+    --accent:#c8ba9e;
+    --btn:#d9cbaa;
+  }
+  html,body{
+    margin:0;height:100%;
+    background:var(--bg);
+    font-family:"Noto Sans KR", sans-serif;
+    overflow:hidden;color:var(--ink);
+  }
+
+  /* 흐르는 텍스트 */
+  @keyframes flow-right-to-left {
+    0% { transform: translateX(100vw); }
+    100% { transform: translateX(-120vw); }
+  }
+  .flow-text {
+    position:absolute;
+    white-space:nowrap;
+    font-weight:500;
+    pointer-events:none;
+    opacity:0.9;
+    animation-name:flow-right-to-left;
+    animation-timing-function:linear;
+  }
+
+  /* 패널 */
+  #panel{
+    position:fixed;top:0;right:-400px;
+    width:400px;height:100vh;
+    background:var(--panel);
+    border-left:3px solid var(--accent);
+    box-shadow:-6px 0 18px rgba(0,0,0,0.08);
+    padding:20px;box-sizing:border-box;
+    transition: right .35s ease;
+    overflow-y:auto;z-index:900;
+  }
+  #panel h3{margin:0 0 14px;font-size:18px;color:#6d552f;}
+  .note-item{
+    background:#fff9d9;padding:10px;margin-bottom:12px;
+    border:1px solid #d8c797;border-radius:6px;position:relative;
+  }
+  .note-item .nick{font-weight:700;margin-bottom:6px;}
+  .delete-btn{
+    position:absolute;right:8px;top:8px;
+    background:none;border:none;color:#8a6e42;
+    cursor:pointer;font-size:13px;
+  }
+
+  /* 방명록 버튼 */
+  #toggle{
+    position:fixed;right:20px;top:20px;
+    background:#fff3b0;border:2px solid #c5b27b;
+    padding:10px 14px;border-radius:8px;
+    cursor:pointer;z-index:1000;
+  }
+
+  /* 입력 영역 */
+  .input-area{
+    position:fixed;left:20px;bottom:20px;right:420px;
+    display:flex;gap:10px;flex-direction:column;z-index:500;
+  }
+  textarea#msg{
+    width:100%;height:70px;
+    padding:10px;border-radius:8px;
+    border:2px dashed #c4b69b;background:#fffef8;
+    resize:none;font-size:15px;
+  }
+  .row{display:flex;gap:10px;}
+  .small-input{
+    width:160px;padding:8px;border-radius:6px;
+    border:1px solid #c8bba7;background:#fffefc;
+  }
+  button.primary{
+    padding:10px 16px;border-radius:8px;
+    border:2px solid #9c8c6a;background:var(--btn);
+    cursor:pointer;font-weight:700;
+  }
+</style>
+</head>
+<body>
+
+<!-- 방명록 버튼 -->
+<div id="toggle">📒 방명록</div>
+
+<!-- 방명록 패널 -->
+<div id="panel">
+  <h3>📑 방명록</h3>
+  <div id="list"></div>
+</div>
+
+<!-- 입력 영역 -->
+<div class="input-area">
+  <div class="row">
+    <input id="nickPreview" class="small-input" disabled />
+    <button id="changeNickInline" class="primary" style="width:120px;">닉네임 수정</button>
+    <button id="send" class="primary" style="background:#b9d3a8;border-color:#93b183;">등록</button>
+  </div>
+  <textarea id="msg" placeholder="메모처럼 한 줄 남겨보세요 :)"></textarea>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
+  import {
+    getFirestore, collection, addDoc, onSnapshot,
+    deleteDoc, doc, serverTimestamp, orderBy, query
+  } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyDF4cfl2658vOEvGmVrAd2PZhb_GbRC83w",
+    authDomain: "guestbook-b1d14.firebaseapp.com",
+    projectId: "guestbook-b1d14",
+    storageBucket: "guestbook-b1d14.firebasestorage.app",
+    messagingSenderId: "655941756386",
+    appId: "1:655941756386:web:cb198da93a58f53e8e05bb",
+    measurementId: "G-4ZBLTP3SFD"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  const toggle = document.getElementById('toggle');
+  const panel = document.getElementById('panel');
+  const list = document.getElementById('list');
+  const sendBtn = document.getElementById('send');
+  const msgInput = document.getElementById('msg');
+  const changeNickInline = document.getElementById('changeNickInline');
+  const nickPreview = document.getElementById('nickPreview');
+
+  const colRef = collection(db, "messages");
+  const messagesQuery = query(colRef, orderBy("time","desc"));
+
+  /* 닉네임 */
+  let myNick = localStorage.getItem('nickname');
+  function askNicknameIfNeeded(){
+    if(!myNick){
+      const input = prompt("닉네임을 입력해주세요:");
+      myNick = input && input.trim() ? input.trim() : "익명";
+      localStorage.setItem('nickname', myNick);
+    }
+    applyNick();
+  }
+  function applyNick(){
+    nickPreview.value = myNick;
+  }
+  function changeNicknameFlow(){
+    const newNick = prompt("새 닉네임:", myNick);
+    if(!newNick) return;
+    myNick = newNick.trim();
+    localStorage.setItem('nickname', myNick);
+    applyNick();
+  }
+  askNicknameIfNeeded();
+  changeNickInline.addEventListener("click", changeNicknameFlow);
+
+  /* 패널 토글 */
+  let open = false;
+  toggle.addEventListener("click", ()=>{
+    open = !open;
+    panel.style.right = open ? "0px" : "-400px";
+  });
+
+  const messagesMap = new Map();
+  const spawnerActive = new Map();
+
+  /* 메시지 등록 */
+  sendBtn.addEventListener('click', async ()=>{
+    const text = msgInput.value.trim();
+    if(!text){ alert("내용을 입력하세요."); return; }
+    await addDoc(colRef, {
+      nick: myNick,
+      text: text,
+      time: serverTimestamp()
+    });
+    msgInput.value="";
+  });
+
+  async function deleteMessage(id){
+    await deleteDoc(doc(db,"messages",id));
+  }
+
+  function escapeHtml(s){
+    return s.replace(/[&<>"']/g, c=>({
+      '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"
+    }[c]));
+  }
+
+  function makeNoteItem(id,data){
+    const el = document.createElement("div");
+    el.className = "note-item";
+    el.innerHTML = `
+      <div class="nick">${escapeHtml(data.nick)}</div>
+      <div class="text">${escapeHtml(data.text)}</div>
+      <button class="delete-btn">삭제</button>
+    `;
+    el.querySelector(".delete-btn").addEventListener("click", ()=>{
+      if(confirm("삭제할까요?")) deleteMessage(id);
+    });
+    return el;
+  }
+
+  /* 흐르는 텍스트 스폰 */
+  function startSpawner(id){
+    if(spawnerActive.get(id)) return;
+    spawnerActive.set(id,true);
+
+    (function spawnLoop(){
+      if(!spawnerActive.get(id)) return;
+      const m = messagesMap.get(id);
+      if(!m){
+        spawnerActive.delete(id);
+        return;
+      }
+
+      const el = document.createElement("div");
+      el.className="flow-text";
+
+      /* 랜덤 스타일 */
+      const fontSize = Math.floor(Math.random()*12)+14;
+      const hue = Math.random()*20+20;
+      const sat = Math.random()*10+20;
+      const light = Math.random()*10+25;
+      el.style.color = `hsl(${hue} ${sat}% ${light}%)`;
+      el.style.fontSize = fontSize+"px";
+      el.style.top = (Math.random()*75+5)+"vh";
+
+      const duration = Math.random()*4+5;
+      el.style.animationDuration = duration+"s";
+
+      el.textContent = `${m.nick}: ${m.text}`;
+      document.body.appendChild(el);
+
+      el.addEventListener("animationend", ()=>{
+        el.remove();
+        if(spawnerActive.get(id) && messagesMap.has(id)){
+          const gap = Math.random()*1500+800;
+          setTimeout(spawnLoop, gap);
+        } else {
+          spawnerActive.delete(id);
+        }
+      });
+    })();
+  }
+
+  function stopSpawner(id){
+    spawnerActive.set(id,false);
+    spawnerActive.delete(id);
+  }
+
+  /* Firestore 실시간 반영 */
+  onSnapshot(messagesQuery, (snap)=>{
+    list.innerHTML="";
+    const newIds = new Set();
+
+    snap.forEach(docSnap=>{
+      const id = docSnap.id;
+      const d = docSnap.data();
+      newIds.add(id);
+      messagesMap.set(id,{
+        id,nick:d.nick || "익명",
+        text:d.text || "",
+        time:d.time
+      });
+    });
+
+    /* 삭제된 메시지 스토퍼 */
+    for(const id of Array.from(messagesMap.keys())){
+      if(!newIds.has(id)){
+        messagesMap.delete(id);
+        stopSpawner(id);
+      }
+    }
+
+    /* 패널 UI 재구성 + 흐르기 시작 */
+    for(const [id,data] of messagesMap){
+      list.appendChild(makeNoteItem(id,data));
+      if(!spawnerActive.get(id)) startSpawner(id);
+    }
+  });
+
+</script>
+</body>
+</html>
+
+
